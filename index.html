@@ -57,7 +57,7 @@ const URL_='wss://api.derivws.com/trading/v1/options/ws/public';
 const SYMS=[...[10,25,50,75,100].map(v=>['R_'+v,'Volatility '+v]),...[10,15,25,30,50,75,90,100].map(v=>['1HZ'+v+'V','Volatility '+v+' (1s)'])];
 const TYPES=['Matches','Differs','Even','Odd','Over','Under','Rise','Fall'];
 const $=id=>document.getElementById(id);
-let type='Matches',ws,prices=[],pip=2,req=0,cur=0,subId=null;const wait={};
+let type='Matches',ws,prices=[],pip=2,req=0;const wait={};
 const dig=p=>+p.toFixed(pip).slice(-1);
 const freq=a=>{const f=Array(10).fill(0);a.forEach(d=>f[d]++);return f};
 // Matches follows the most frequent digit of a sample, Differs the least frequent
@@ -93,20 +93,27 @@ function ev(){const s=+$('stake').value,pay=+$('pay').value,p=chance();
  $('ev').innerHTML=`You lose <b>$${s.toFixed(2)}</b> about <b>${Math.round((1-p)*100)} times in 100</b>. Average result per trade: <b>${e<0?'−':'+'}$${Math.abs(e).toFixed(2)}</b>.`}
 
 function send(o,cb){const id=++req;wait[id]=cb;ws.send(JSON.stringify({...o,req_id:id}));return id}
+// Deriv rejects a second subscription to the same index, so each index gets one shared feed
+let feed={};
+const TAPE={R_10:'V10',R_25:'V25',R_50:'V50',R_100:'V100'};
+function drawTape(){const h=Object.entries(TAPE).filter(([s])=>feed[s]?.prices.length).map(([s,l])=>`<span>${l} <b>${feed[s].prices.at(-1).toFixed(feed[s].pip)}</b></span>`).join('');if(h)$('tape').innerHTML=h}
+function show(sym){const d=feed[sym];if(sym!==$('sym').value||!d?.prices.length)return;prices=d.prices;pip=d.pip;render()}
+function sub(sym){
+ if(feed[sym])return;const d=feed[sym]={prices:[],pip:2};
+ send({ticks_history:sym,end:'latest',count:1100,style:'ticks',subscribe:1},m=>{
+  if(m.error){delete feed[sym];if(sym===$('sym').value){$('st').textContent=m.error.message;$('st').className='st'}return}
+  if(m.history){d.pip=m.pip_size??2;d.prices=m.history.prices.map(Number)}
+  else if(m.tick){d.pip=m.tick.pip_size??d.pip;d.prices.push(+m.tick.quote);if(d.prices.length>1100)d.prices.shift()}
+  drawTape();show(sym)});
+}
 function load(){
  prices=[];$('price').textContent='—';$('obs').textContent='—';
  if(!ws||ws.readyState!==1)return;
- if(subId)ws.send(JSON.stringify({forget:subId}));subId=null;chart();
- cur=send({ticks_history:$('sym').value,end:'latest',count:1100,style:'ticks',subscribe:1},m=>{
-  if(m.error){$('st').textContent=m.error.message;return}
-  subId=m.subscription?.id??subId;
-  if(m.history){pip=m.pip_size??2;prices=m.history.prices.map(Number)}
-  else if(m.tick){pip=m.tick.pip_size??pip;prices.push(+m.tick.quote);if(prices.length>1100)prices.shift()}
-  render()});
+ const sym=$('sym').value;chart();sub(sym);show(sym);
 }
 function connect(){
  ws=new WebSocket(URL_);
- ws.onopen=()=>{$('st').textContent='● Live Deriv data';$('st').className='st live';subId=null;load();side()};
+ ws.onopen=()=>{$('st').textContent='● Live Deriv data';$('st').className='st live';feed={};Object.keys(TAPE).forEach(sub);load()};
  ws.onmessage=e=>{const m=JSON.parse(e.data),id=m.req_id;
    wait[id]?.(m)};
  ws.onclose=()=>{$('st').textContent='Disconnected, retrying…';$('st').className='st';setTimeout(connect,3000)};
@@ -150,12 +157,6 @@ $('run').onclick=()=>{
   $('ring').style.background=`conic-gradient(#4b45d6 ${r*360}deg,#e8e9f6 0)`;$('rp').innerHTML=pct(r)+'<br><small class="st">past rate</small>';
   $('rn').textContent=`${name}, last ${n} ticks. Chance level is ${pct(chance())}. This describes the past and does not predict the next tick.`;
   $('result').hidden=false;$('run').disabled=false})};
-const tape={};
-function side(){
- [['R_10','V10'],['R_25','V25'],['R_50','V50'],['R_100','V100']].forEach(([s,l])=>send({ticks_history:s,end:'latest',count:1,style:'ticks',subscribe:1},m=>{
-  const q=m.tick?m.tick.quote:m.history?.prices.at(-1);if(q==null)return;tape[l]=(+q).toFixed(m.tick?.pip_size??m.pip_size??2);
-  $('tape').innerHTML=Object.entries(tape).map(([k,v])=>`<span>${k} <b>${v}</b></span>`).join('')}));
-}
 function chart(){
  const sym=$('sym').value;$('cv').textContent=sym.startsWith('R_')?'V'+sym.slice(2):'V'+sym.slice(3,-1)+' (1s)';
  send({ticks_history:sym,end:'latest',count:50,style:'candles',granularity:60},m=>{if(sym!==$('sym').value)return;
